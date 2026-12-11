@@ -243,5 +243,149 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!els.image.class
 window.addEventListener('beforeunload',()=>{if(state.started&&!state.submitted)saveState(false)});
 restore();
 </script>
+
+<script>
+/* Sheet submission layer (added): sends Writing essay(s) to Google Sheet on submit. No auto-grading. */
+(function(){
+var CFG={"testId": "IELTS-HOANCAU-WRITING-FULL-TEST-16", "kind": "dual", "ta": ["task1Answer", "task2Answer"], "testName": "IELTS ACADEMIC WRITING TEST — PRACTICE TEST 16"};
+var EP='https://script.google.com/macros/s/AKfycbzCX-jRyn28wS8lEQ-wtdM8qspFr-Ptj1c2r3ctxpi3hseVZ1UMBE8N4jXAx1-03pLn/exec';
+var mem={name:'',className:'',id:'',startedAt:0,task1:'',task2:''};
+try{var saved=JSON.parse(localStorage.getItem('sheetWriting_'+CFG.testId)||'{}');mem.name=saved.name||'';mem.className=saved.className||'';mem.id=saved.id||'';}catch(e){}
+var sent=false,lastPayload=null;
+function $(id){return document.getElementById(id)}
+function wc(t){var m=String(t||'').trim().match(/[\p{L}\p{N}]+(?:['\u2019\-][\p{L}\p{N}]+)*/gu);return m?m.length:0}
+function saveMem(){try{localStorage.setItem('sheetWriting_'+CFG.testId,JSON.stringify({name:mem.name,className:mem.className,id:mem.id}))}catch(e){}}
+function captureProfile(){
+  var n=$('studentName');if(n)mem.name=n.value.trim();
+  var c=$('studentClass')||$('className');if(c)mem.className=c.value.trim();
+  var i=$('studentId');if(i)mem.id=i.value.trim();
+  if(CFG.kind==='ebook'){try{if(typeof profile==='function'){var pr=profile();if(pr){if(pr.name)mem.name=pr.name;if(pr.className)mem.className=pr.className;if(pr.studentId)mem.id=pr.studentId;}}}catch(e){}}
+  saveMem();
+}
+function ensureClassInput(){
+  if($('studentClass')||$('className'))return;
+  var n=$('studentName');if(!n)return;
+  var wrap=document.createElement('div');
+  var parent=n.parentElement;
+  if(parent&&(parent.className==='field'||parent.className==='form-row'))wrap.className=parent.className;
+  var label=document.createElement('label');label.setAttribute('for','studentClass');label.textContent='Lớp';
+  var input=document.createElement('input');input.id='studentClass';input.type='text';input.className=n.className;
+  input.placeholder='Ví dụ: IELTS 10';input.value=mem.className;input.setAttribute('autocomplete','off');
+  input.style.display='block';input.style.width='100%';input.style.boxSizing='border-box';input.style.marginTop='4px';
+  var note=document.createElement('div');note.style.fontSize='13px';note.style.marginTop='4px';note.style.opacity='0.85';
+  note.textContent='Bài viết sẽ được gửi tự động về Google Sheet khi nộp bài.';
+  wrap.appendChild(label);wrap.appendChild(input);wrap.appendChild(note);
+  if(parent&&(parent.className==='field'||parent.className==='form-row'))parent.parentNode.insertBefore(wrap,parent.nextSibling);
+  else n.parentNode.insertBefore(wrap,n.nextSibling);
+}
+function ensureBar(){
+  var bar=$('sheetStatusBar');if(bar)return bar;
+  bar=document.createElement('div');bar.id='sheetStatusBar';
+  bar.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:99999;background:#111827;color:#fff;padding:10px 14px;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.35);font-size:14px;display:none;max-width:92vw;text-align:center';
+  var span=document.createElement('span');span.id='sheetStatusText';
+  var btn=document.createElement('button');btn.id='sheetResendBtn';btn.type='button';btn.textContent='GỬI LẠI KẾT QUẢ VỀ SHEET';
+  btn.style.cssText='margin-left:10px;padding:6px 10px;border-radius:8px;border:0;cursor:pointer;display:none';
+  btn.addEventListener('click',function(){if(lastPayload)sendPayload(lastPayload)});
+  bar.appendChild(span);bar.appendChild(btn);document.body.appendChild(bar);return bar;
+}
+function showStatus(text,showResend){
+  var bar=ensureBar();bar.style.display='block';
+  $('sheetStatusText').textContent=text;
+  $('sheetResendBtn').style.display=showResend?'inline-block':'none';
+}
+function essays(){
+  var t1=mem.task1||'',t2=mem.task2||'';
+  if(CFG.kind==='single'){
+    try{if(typeof state!=='undefined'&&state){if(state.task1)t1=state.task1;if(state.task2)t2=state.task2;}}catch(e){}
+    var box=$('essayBox'),lab=$('currentTaskLabel');
+    if(box){var cur=lab?lab.textContent:'';if(/2/.test(cur))t2=box.value;else t1=box.value;}
+  }else{
+    var a=$(CFG.ta[0]),b=$(CFG.ta[1]);
+    if(a)t1=a.value;if(b)t2=b.value;
+  }
+  return {task1:t1||'',task2:t2||''};
+}
+function identity(){
+  var suffix='',name=CFG.testName,mode='',elapsed=null,startedAt=mem.startedAt||0;
+  if(CFG.kind==='single'){
+    try{if(typeof state!=='undefined'&&state&&state.selectedTest){suffix='-TEST'+state.selectedTest;
+      if(typeof testData==='function'){var t=testData();if(t&&t.label)name=CFG.testName+' - '+t.label;}}}catch(e){}
+  }
+  if(CFG.kind==='ebook'){
+    try{if(typeof currentPractice!=='undefined'&&currentPractice){
+      mode=currentPractice.mode||'';
+      var num='';try{if(typeof findTest==='function')num=findTest(currentPractice.id).number;}catch(e2){}
+      suffix='-TEST'+(num||currentPractice.id)+(mode?'-'+mode.toUpperCase():'');
+      name=CFG.testName+' - Practice Test '+(num||currentPractice.id)+(mode?' ('+mode+')':'');
+      if(currentPractice.timer){elapsed=Math.max(0,currentPractice.timer.duration-currentPractice.timer.remaining);
+        if(currentPractice.timer.startedAt)startedAt=currentPractice.timer.startedAt;}
+    }}catch(e){}
+    if(!suffix){var m=location.hash.match(/practice\/([^\/]+)\/([^\/]+)/);if(m){var num=(m[1].match(/\d+/)||[m[1]])[0];suffix='-TEST'+num+'-'+m[2].toUpperCase();mode=m[2];name=CFG.testName+' - Practice Test '+num+' ('+mode+')';}}
+  }
+  return {suffix:suffix,name:name,mode:mode,elapsed:elapsed,startedAt:startedAt};
+}
+function buildPayload(){
+  captureProfile();
+  var es=essays(),idn=identity(),now=Date.now();
+  var testId=CFG.testId+idn.suffix;
+  var answers={task1:es.task1,task2:es.task2,task1WordCount:wc(es.task1),task2WordCount:wc(es.task2)};
+  if(idn.mode)answers.mode=idn.mode;
+  return {skill:'WRITING',studentName:mem.name,class:mem.className,id:mem.id||'',testId:testId,testName:idn.name,
+    testVersion:'sheet-v1',attemptId:testId+'_'+now,score:0,total:0,percentage:0,correct:0,wrong:0,blank:0,
+    durationSeconds:idn.elapsed!=null?idn.elapsed:(idn.startedAt?Math.max(0,Math.round((now-idn.startedAt)/1000)):0),
+    startedAt:idn.startedAt?new Date(idn.startedAt).toISOString():'',submittedAt:new Date(now).toISOString(),
+    answers:answers,questionResults:[],appVersion:'sheet-v1'};
+}
+function sendPayload(payload){
+  showStatus('Đang gửi bài viết về Google Sheet...',false);
+  var ctrl=null,timer=null;
+  try{ctrl=new AbortController();timer=setTimeout(function(){ctrl.abort()},12000);}catch(e){}
+  fetch(EP,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload),signal:ctrl?ctrl.signal:undefined})
+  .then(function(res){if(timer)clearTimeout(timer);if(!res.ok)throw new Error('HTTP '+res.status);
+    showStatus('\u2713 Đã gửi bài viết về Google Sheet.',false);})
+  .catch(function(){if(timer)clearTimeout(timer);
+    showStatus('\u26a0 Chưa gửi được bài viết về Google Sheet. Bấm GỬI LẠI để thử lại.',true);});
+}
+function submitNow(){if(sent)return;sent=true;lastPayload=buildPayload();sendPayload(lastPayload);}
+function resultVisible(){
+  var r=$('resultScreen');
+  if(r&&!r.classList.contains('hidden')){try{if(getComputedStyle(r).display!=='none')return true;}catch(e){return true;}}
+  if(document.querySelector('.result-title'))return true;
+  if(/^#result\//.test(location.hash))return true;
+  return false;
+}
+document.addEventListener('click',function(e){
+  var t=e.target;if(!t||!t.closest)return;
+  var btn=t.closest('button,a,[data-action]');if(!btn)return;
+  if(btn.id==='startBtn'||btn.id==='startExam'){captureProfile();mem.startedAt=Date.now();sent=false;return;}
+  if(btn.id==='confirmSubmitBtn'||btn.id==='confirmBtn'||btn.id==='confirmSubmit'||btn.getAttribute('data-action')==='confirm'){submitNow();}
+},true);
+document.addEventListener('input',function(e){
+  var t=e.target;if(!t)return;
+  if(t.id==='studentName'||t.id==='studentClass'||t.id==='className'||t.id==='studentId'){captureProfile();return;}
+  if(t.tagName==='TEXTAREA'){
+    if(sent){sent=false;mem.startedAt=Date.now();}
+    if(!mem.startedAt)mem.startedAt=Date.now();
+    if(CFG.kind==='single'){
+      var lab=$('currentTaskLabel');
+      if(lab&&/2/.test(lab.textContent))mem.task2=t.value;else mem.task1=t.value;
+    }else{
+      if(t.id===CFG.ta[0])mem.task1=t.value;
+      if(t.id===CFG.ta[1])mem.task2=t.value;
+    }
+  }
+},true);
+function init(){
+  ensureClassInput();captureProfile();
+  if(resultVisible())sent=true;
+  var obs=new MutationObserver(function(){
+    ensureClassInput();
+    if(!sent&&resultVisible())submitNow();
+  });
+  obs.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+</script>
 </body>
 </html>
