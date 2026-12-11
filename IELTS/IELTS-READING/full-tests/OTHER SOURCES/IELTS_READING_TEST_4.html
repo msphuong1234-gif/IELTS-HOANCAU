@@ -450,6 +450,10 @@ body.ielts-exam-active .top-brand ~ .exam{
       <label for="candidate-name">Họ và tên học sinh <span aria-hidden="true">*</span></label>
       <input id="candidate-name" type="text" autocomplete="name" maxlength="100">
     </div>
+    <div class="field">
+      <label for="candidate-class">Lớp</label>
+      <input id="candidate-class" type="text" maxlength="100" placeholder="Ví dụ: IELTS 10">
+    </div>
     <label class="confirm-row">
       <input id="ready-confirm" type="checkbox">
       <span>Tôi đã đọc hướng dẫn và sẵn sàng bắt đầu bài thi.</span>
@@ -523,7 +527,9 @@ body.ielts-exam-active .top-brand ~ .exam{
     <div class="result-actions">
       <button id="copy-results-btn" class="primary" type="button">SAO CHÉP TOÀN BỘ KẾT QUẢ</button>
       <button id="retake-btn" class="danger" type="button">LÀM LẠI BÀI THI</button>
+      <button id="resend-sheet-btn" class="secondary" type="button">GỬI LẠI KẾT QUẢ VỀ SHEET</button>
     </div>
+    <div id="sheetStatus" role="status" style="font-size:13px;margin:6px 0"></div>
 
     <div id="result-toolbar" class="result-toolbar" aria-label="Lọc kết quả">
       <button class="filter-btn secondary active" data-filter="all" type="button">TẤT CẢ</button>
@@ -587,7 +593,7 @@ const TOTAL_SECONDS = 60 * 60;
 const STORAGE_KEY = "ielts_reading_test_4_single_file_v1";
 
 const defaultState = () => ({
-  name: "", started: false, submitted: false,
+  name: "", className: "", sheetStatus: "", started: false, submitted: false,
   startTime: null, endTime: null, submittedTime: null,
   answers: {}, reviews: {}, notes: {}, highlights: {},
   passage: 1, currentQuestion: 1, lastSaved: null,
@@ -697,11 +703,12 @@ function announce(text){
 
 function startTest(){
   const name=$("#candidate-name").value.trim();
+  const className=$("#candidate-class").value.trim();
   const ready=$("#ready-confirm").checked;
   if(!name){ $("#start-error").textContent="Vui lòng nhập họ và tên học sinh."; $("#candidate-name").focus(); return; }
   if(!ready){ $("#start-error").textContent="Vui lòng tích xác nhận đã đọc hướng dẫn."; $("#ready-confirm").focus(); return; }
   state = defaultState();
-  state.name=name; state.started=true;
+  state.name=name; state.className=className; state.started=true;
   state.startTime=Date.now(); state.endTime=state.startTime+TOTAL_SECONDS*1000;
   saveState(true);
   openExam();
@@ -713,6 +720,7 @@ function openExam(){
   $("#exam-screen").classList.remove("hidden");
   $("#top-name").textContent=state.name;
   $("#candidate-name").value=state.name;
+  $("#candidate-class").value=state.className||"";
   renderTabsAndNav();
   showPassage(state.passage || 1, false);
   restoreAnswers();
@@ -943,6 +951,13 @@ function openSubmitModal(){
       {text:"XÁC NHẬN NỘP BÀI",className:"danger",action:()=>{closeModal();submitTest(false);}}
     ]);
 }
+const SHEET_CONFIG={enabled:true,webAppUrl:'https://script.google.com/macros/s/AKfycbzCX-jRyn28wS8lEQ-wtdM8qspFr-Ptj1c2r3ctxpi3hseVZ1UMBE8N4jXAx1-03pLn/exec',requestTimeoutMs:12000};
+const SHEET_TEST_ID='IELTS-HOANCAU-READING-FULL-OTHER-TEST-04';
+const SHEET_TEST_NAME='IELTS Reading Full Test – Other Sources – Test 4';
+function updateSheetStatus(){const el=document.getElementById('sheetStatus');if(!el)return;el.textContent=state.sheetStatus==='sent'?'✓ Đã gửi kết quả về Google Sheet.':state.sheetStatus==='failed'?'⚠ Chưa gửi được kết quả về Google Sheet. Bấm GỬI LẠI KẾT QUẢ VỀ SHEET để thử lại.':state.sheetStatus==='sending'?'Đang gửi kết quả về Google Sheet...':'';}
+function sheetPayload(){const r=state.result||calculateResults();return {skill:'READING',studentName:state.name,class:state.className||'',id:'',testId:SHEET_TEST_ID,testName:SHEET_TEST_NAME,testVersion:'hoancau-sheet-v1',attemptId:SHEET_TEST_ID+'_'+(state.submittedTime||Date.now()),score:r.correct,total:QUESTIONS.length,percentage:r.percent,correct:r.correct,wrong:r.wrong,blank:r.blank,durationSeconds:state.startTime&&state.submittedTime?Math.max(0,Math.round((state.submittedTime-state.startTime)/1000)):0,startedAt:state.startTime?new Date(state.startTime).toISOString():'',submittedAt:state.submittedTime?new Date(state.submittedTime).toISOString():'',answers:state.answers||{},questionResults:r.items.map(x=>({questionNumber:x.number,studentAnswer:x.userAnswer||'',correctAnswer:x.correct,status:x.status})),appVersion:'hoancau-sheet-v1'}}
+async function sendSheetResult(){if(!SHEET_CONFIG.enabled||!state.submitted)return;state.sheetStatus='sending';updateSheetStatus();try{const ctrl=new AbortController();const to=setTimeout(()=>ctrl.abort(),SHEET_CONFIG.requestTimeoutMs);const res=await fetch(SHEET_CONFIG.webAppUrl,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(sheetPayload()),signal:ctrl.signal});clearTimeout(to);if(!res.ok)throw new Error('HTTP '+res.status);state.sheetStatus='sent';}catch(e){state.sheetStatus='failed';}saveState(true);updateSheetStatus();}
+function resendSheet(){sendSheetResult();}
 function submitTest(auto){
   if(state.submitted) return;
   if(!auto && !state.started) return;
@@ -956,6 +971,7 @@ function submitTest(auto){
   state.result=calculateResults();
   saveState(true);
   showResults();
+  sendSheetResult();
 }
 function evaluateQuestion(q){
   const raw=state.answers[q.number] ?? "";
@@ -998,6 +1014,7 @@ function showResults(){
   state.result=r;
   $("#result-meta").innerHTML=`
     <span><strong>Họ tên:</strong> ${escapeHtml(state.name)}</span>
+    <span><strong>Lớp:</strong> ${escapeHtml(state.className||"")}</span>
     <span><strong>Bắt đầu:</strong> ${escapeHtml(formatDateTime(state.startTime))}</span>
     <span><strong>Nộp:</strong> ${escapeHtml(formatDateTime(state.submittedTime))}</span>
     <span><strong>Thời lượng:</strong> ${escapeHtml(durationText(state.submittedTime-state.startTime))}</span>`;
@@ -1013,6 +1030,7 @@ function showResults(){
   renderParaphrases("all");
   renderReviewSummary();
   bindResultFilters();
+  updateSheetStatus();
 }
 function displayAnswer(q,value){
   if(!value) return "—";
@@ -1185,6 +1203,7 @@ function retake(){
       $("#exam-screen").classList.add("hidden");
       $("#start-screen").classList.remove("hidden");
       $("#candidate-name").value="";
+      $("#candidate-class").value="";
       $("#ready-confirm").checked=false;
     }}
   ]);
@@ -1296,6 +1315,7 @@ function initialize(){
   $("#back-results-btn").addEventListener("click",showResults);
   $("#copy-results-btn").addEventListener("click",copyResults);
   $("#retake-btn").addEventListener("click",retake);
+  $("#resend-sheet-btn").addEventListener("click",resendSheet);
   $("#highlight-btn").addEventListener("click",applyHighlight);
   $("#remove-highlight-btn").addEventListener("click",removeHighlight);
   $("#my-notes").addEventListener("input",()=>{state.notes[state.passage]=$("#my-notes").value;saveState();});

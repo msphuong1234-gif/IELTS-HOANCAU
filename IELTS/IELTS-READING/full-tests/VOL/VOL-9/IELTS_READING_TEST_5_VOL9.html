@@ -453,6 +453,10 @@ body.ielts-exam-active .top-brand ~ .exam{
         <label for="studentName">Họ và tên học sinh <span aria-hidden="true">*</span></label>
         <input id="studentName" type="text" autocomplete="name" placeholder="Nhập họ và tên">
       </div>
+      <div class="form-row">
+        <label for="studentClass">Lớp</label>
+        <input id="studentClass" type="text" placeholder="Ví dụ: IELTS 10">
+      </div>
       <div class="form-row check-row">
         <input id="readyCheck" type="checkbox">
         <label for="readyCheck">Tôi đã đọc hướng dẫn và sẵn sàng bắt đầu bài thi.</label>
@@ -513,7 +517,9 @@ body.ielts-exam-active .top-brand ~ .exam{
       <button id="copyResultsBtn" class="primary">SAO CHÉP TOÀN BỘ KẾT QUẢ</button>
       <button id="exportWordBtn" class="primary">XUẤT FILE WORD KẾT QUẢ</button>
       <button id="retakeBtn" class="danger">LÀM LẠI BÀI THI</button>
+      <button id="resendSheetBtn" class="secondary">GỬI LẠI KẾT QUẢ VỀ SHEET</button>
     </div>
+    <div id="sheetStatus" role="status" style="font-size:13px;margin:6px 0"></div>
 
     <div id="reviewPassagePanel" class="review-passage-panel card hidden">
       <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
@@ -560,7 +566,7 @@ Object.entries(CHOOSE_GROUPS).forEach(([gid,g])=>g.nums.forEach(n=>NUM_TO_GROUP[
 let timerInterval=null, saveTimer=null, lastFocusBeforeModal=null;
 let storageOK=true;
 let state = {
-  studentName:"",started:false,submitted:false,startTime:null,endTime:null,submitTime:null,
+  studentName:"",studentClass:"",sheetStatus:"",started:false,submitted:false,startTime:null,endTime:null,submitTime:null,
   answers:{},reviewMarks:{},passage:1,currentQuestion:1,notes:{1:"",2:"",3:""},
   passageHtml:{},lastSaved:null,result:null,warnings:{}
 };
@@ -771,12 +777,12 @@ function persistPassageHTML(){
 }
 
 function startExam(){
-  const name=document.getElementById("studentName").value.trim(),ready=document.getElementById("readyCheck").checked;
+  const name=document.getElementById("studentName").value.trim(),className=document.getElementById("studentClass").value.trim(),ready=document.getElementById("readyCheck").checked;
   const err=document.getElementById("startError");err.textContent="";
   if(!name){err.textContent="Vui lòng nhập họ và tên học sinh.";document.getElementById("studentName").focus();return;}
   if(!ready){err.textContent="Vui lòng tích xác nhận đã đọc hướng dẫn.";document.getElementById("readyCheck").focus();return;}
   const now=Date.now();
-  state={studentName:name,started:true,submitted:false,startTime:now,endTime:now+TOTAL_MS,submitTime:null,answers:{},reviewMarks:{},passage:1,currentQuestion:1,notes:{1:"",2:"",3:""},passageHtml:{},lastSaved:now,result:null,warnings:{}};
+  state={studentName:name,studentClass:className,sheetStatus:"",started:true,submitted:false,startTime:now,endTime:now+TOTAL_MS,submitTime:null,answers:{},reviewMarks:{},passage:1,currentQuestion:1,notes:{1:"",2:"",3:""},passageHtml:{},lastSaved:now,result:null,warnings:{}};
   safeSet();showExam();startTimer();
 }
 function showExam(){
@@ -857,12 +863,19 @@ function grade(){
 function bandFor(c){
   if(c>=39)return 9.0;if(c>=37)return 8.5;if(c>=35)return 8.0;if(c>=33)return 7.5;if(c>=30)return 7.0;if(c>=27)return 6.5;if(c>=23)return 6.0;if(c>=19)return 5.5;if(c>=15)return 5.0;if(c>=13)return 4.5;if(c>=10)return 4.0;if(c>=8)return 3.5;if(c>=6)return 3.0;if(c>=4)return 2.5;if(c===3)return 2.0;if(c===2)return 1.5;if(c===1)return 1.0;return 0;
 }
+const SHEET_CONFIG={enabled:true,webAppUrl:'https://script.google.com/macros/s/AKfycbzCX-jRyn28wS8lEQ-wtdM8qspFr-Ptj1c2r3ctxpi3hseVZ1UMBE8N4jXAx1-03pLn/exec',requestTimeoutMs:12000};
+const SHEET_TEST_ID='IELTS-HOANCAU-READING-FULL-VOL9-TEST-05';
+const SHEET_TEST_NAME='IELTS Reading Full Test – Vol 9 – Test 5';
+function updateSheetStatus(){const el=document.getElementById('sheetStatus');if(!el)return;el.textContent=state.sheetStatus==='sent'?'✓ Đã gửi kết quả về Google Sheet.':state.sheetStatus==='failed'?'⚠ Chưa gửi được kết quả về Google Sheet. Bấm GỬI LẠI KẾT QUẢ VỀ SHEET để thử lại.':state.sheetStatus==='sending'?'Đang gửi kết quả về Google Sheet...':'';}
+function sheetPayload(){const r=state.result||grade();return {skill:'READING',studentName:state.studentName,class:state.studentClass||'',id:'',testId:SHEET_TEST_ID,testName:SHEET_TEST_NAME,testVersion:'hoancau-sheet-v1',attemptId:SHEET_TEST_ID+'_'+(state.submitTime||Date.now()),score:r.correct,total:40,percentage:r.percent,correct:r.correct,wrong:r.wrong,blank:r.blank,durationSeconds:state.startTime&&state.submitTime?Math.max(0,Math.round((state.submitTime-state.startTime)/1000)):0,startedAt:state.startTime?new Date(state.startTime).toISOString():'',submittedAt:state.submitTime?new Date(state.submitTime).toISOString():'',answers:state.answers||{},questionResults:Object.keys(r.perQuestion).map(k=>({questionNumber:Number(k),studentAnswer:r.perQuestion[k].studentAnswer||'',correctAnswer:r.perQuestion[k].correctAnswer,status:r.perQuestion[k].status})).sort((a,b)=>a.questionNumber-b.questionNumber),appVersion:'hoancau-sheet-v1'}}
+async function sendSheetResult(){if(!SHEET_CONFIG.enabled||!state.submitted)return;state.sheetStatus='sending';updateSheetStatus();try{const ctrl=new AbortController();const to=setTimeout(()=>ctrl.abort(),SHEET_CONFIG.requestTimeoutMs);const res=await fetch(SHEET_CONFIG.webAppUrl,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(sheetPayload()),signal:ctrl.signal});clearTimeout(to);if(!res.ok)throw new Error('HTTP '+res.status);state.sheetStatus='sent';}catch(e){state.sheetStatus='failed';}safeSet();updateSheetStatus();}
+function resendSheet(){sendSheetResult();}
 function submitExam(auto=false){
   if(state.submitted)return;
   persistPassageHTML();
   if(!auto)closeSubmitModal();
   clearInterval(timerInterval);
-  state.submitted=true;state.submitTime=Date.now();state.result=grade();safeSet();showResults();
+  state.submitted=true;state.submitTime=Date.now();state.result=grade();safeSet();showResults();sendSheetResult();
 }
 function showResults(){
   clearInterval(timerInterval);
@@ -873,6 +886,7 @@ function showResults(){
     <div class="kicker">IELTS ACADEMIC READING TEST</div>
     <h1>READING TEST 5 — KẾT QUẢ</h1>
     <p><b>Họ và tên:</b> ${esc(state.studentName)}</p>
+    <p><b>Lớp:</b> ${esc(state.studentClass||"")}</p>
     <div class="summary-grid">
       <div class="metric">Ngày làm bài<b>${fmtDate(state.startTime)}</b></div>
       <div class="metric">Bắt đầu<b>${fmtTime(state.startTime)}</b></div>
@@ -888,7 +902,7 @@ function showResults(){
   for(let p=1;p<=3;p++)ps+=`<div class="score-card card"><div>PASSAGE ${p}</div><b>${r.byPassage[p].correct}/${r.byPassage[p].total}</b></div>`;
   document.getElementById("passageScores").innerHTML=ps;
   renderResultCards("all");renderParaphraseSection();renderWeaknessSection();
-  safeSet();
+  safeSet();updateSheetStatus();
 }
 function statusLabel(s){return s==="correct"?"ĐÚNG":s==="wrong"?"SAI":"BỎ TRỐNG";}
 function optionsText(q){
@@ -1125,10 +1139,10 @@ function init(){
   }
   if(state.submitted && state.result){showResults();}
   else if(state.started){
-    if(Date.now()>=state.endTime){state.submitted=true;state.submitTime=state.endTime;state.result=grade();safeSet();showResults();}
+    if(Date.now()>=state.endTime){state.submitted=true;state.submitTime=state.endTime;state.result=grade();safeSet();showResults();sendSheetResult();}
     else{showExam();startTimer();}
   }else{
-    document.getElementById("studentName").value=state.studentName||"";
+    document.getElementById("studentName").value=state.studentName||"";document.getElementById("studentClass").value=state.studentClass||"";
     if(!storageOK)document.getElementById("startError").textContent="Cảnh báo: trình duyệt đang chặn localStorage. Bạn vẫn có thể làm bài nhưng không nên refresh trang.";
   }
 }
@@ -1144,6 +1158,7 @@ document.getElementById("unhighlightBtn").addEventListener("click",unhighlightSe
 document.getElementById("copyResultsBtn").addEventListener("click",copyResults);
 document.getElementById("exportWordBtn").addEventListener("click",exportWord);
 document.getElementById("retakeBtn").addEventListener("click",retake);
+document.getElementById("resendSheetBtn").addEventListener("click",resendSheet);
 document.getElementById("closeReviewPassage").addEventListener("click",()=>document.getElementById("reviewPassagePanel").classList.add("hidden"));
 document.querySelectorAll(".result-filter").forEach(b=>b.addEventListener("click",()=>applyResultFilter(b.dataset.filter)));
 window.addEventListener("beforeunload",()=>{if(state.started&&!state.submitted){persistPassageHTML();safeSet();}});
